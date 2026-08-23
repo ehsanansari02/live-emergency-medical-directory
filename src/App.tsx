@@ -1,96 +1,328 @@
 import { useState } from "react";
 import "./App.css";
+import { hospitals } from "./data/hospitals";
 
-type Hospital = {
-  name: string;
-  location: string;
-  distance: string;
-  icu: number;
-  oxygen: string;
-  blood: string;
-  ambulance: string;
-  phone: string;
-};
+function StatusBadge({
+  status,
+}: {
+  status: "Available" | "Limited" | "Unavailable";
+}) {
+  const icon =
+    status === "Available"
+      ? "🟢"
+      : status === "Limited"
+        ? "🟡"
+        : "🔴";
+
+  return (
+    <span className={`status-badge ${status.toLowerCase()}`}>
+      {icon} {status}
+    </span>
+  );
+}
+
+function calculateDistance(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+) {
+  const earthRadius = 6371;
+
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+
+  const c =
+    2 *
+    Math.atan2(
+      Math.sqrt(a),
+      Math.sqrt(1 - a)
+    );
+
+  return earthRadius * c;
+}
 
 function App() {
   const [search, setSearch] = useState("");
-  const [selectedHospital, setSelectedHospital] =
-    useState<Hospital | null>(null);
-
   const [showAll, setShowAll] = useState(false);
+  const [nearestFirst, setNearestFirst] =
+    useState(false);
 
-  const hospitals: Hospital[] = [
-    {
-      name: "City General Hospital",
-      location: "Main Road",
-      distance: "2.4 km away",
-      icu: 8,
-      oxygen: "Available",
-      blood: "Available",
-      ambulance: "Available",
-      phone: "108",
-    },
-    {
-      name: "District Medical Center",
-      location: "Station Road",
-      distance: "4.1 km away",
-      icu: 5,
-      oxygen: "Available",
-      blood: "Available",
-      ambulance: "Available",
-      phone: "102",
-    },
-    {
-      name: "Life Care Hospital",
-      location: "Civil Lines",
-      distance: "5.8 km away",
-      icu: 3,
-      oxygen: "Available",
-      blood: "Limited",
-      ambulance: "Available",
-      phone: "112",
-    },
-    {
-      name: "Emergency Care Center",
-      location: "Hospital Road",
-      distance: "7.2 km away",
-      icu: 6,
-      oxygen: "Available",
-      blood: "Available",
-      ambulance: "Busy",
-      phone: "108",
-    },
-  ];
+  const [location, setLocation] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
 
-  // Search hospitals
-  const filteredHospitals = hospitals.filter((hospital) =>
-    `${hospital.name} ${hospital.location} ${hospital.oxygen} ${hospital.blood}`
-      .toLowerCase()
-      .includes(search.toLowerCase())
+  const [locationStatus, setLocationStatus] =
+    useState("Location not detected");
+
+  const [selectedHospital, setSelectedHospital] =
+    useState<(typeof hospitals)[number] | null>(
+      null
+    );
+
+  const getUserLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationStatus(
+        "Geolocation is not supported"
+      );
+      return;
+    }
+
+    setLocationStatus(
+      "Detecting location..."
+    );
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocation({
+          latitude:
+            position.coords.latitude,
+          longitude:
+            position.coords.longitude,
+        });
+
+        setLocationStatus(
+          "Location detected"
+        );
+
+        setNearestFirst(true);
+        setShowAll(true);
+      },
+      () => {
+        setLocationStatus(
+          "Location permission denied"
+        );
+      }
+    );
+  };
+
+  /*
+   * EMERGENCY ALERTS
+   */
+
+  const alerts: {
+    hospital: string;
+    type: string;
+    message: string;
+    level: "critical" | "warning";
+  }[] = [];
+
+  hospitals.forEach((hospital) => {
+    if (
+      hospital.icu.status === "Unavailable"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "ICU",
+        message: "No ICU beds available",
+        level: "critical",
+      });
+    } else if (
+      hospital.icu.status === "Limited"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "ICU",
+        message: `${hospital.icu.available} ICU beds remaining`,
+        level: "warning",
+      });
+    }
+
+    if (
+      hospital.oxygen.status === "Unavailable"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "Oxygen",
+        message: "Oxygen unavailable",
+        level: "critical",
+      });
+    } else if (
+      hospital.oxygen.status === "Limited"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "Oxygen",
+        message: `${hospital.oxygen.cylinders} cylinders remaining`,
+        level: "warning",
+      });
+    }
+
+    if (
+      hospital.blood.status === "Unavailable"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "Blood",
+        message: "Blood bank unavailable",
+        level: "critical",
+      });
+    } else if (
+      hospital.blood.status === "Limited"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "Blood",
+        message: `${hospital.blood.units} blood units remaining`,
+        level: "warning",
+      });
+    }
+
+    if (
+      hospital.ambulance.status ===
+      "Unavailable"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "Ambulance",
+        message: "No ambulance available",
+        level: "critical",
+      });
+    } else if (
+      hospital.ambulance.status === "Limited"
+    ) {
+      alerts.push({
+        hospital: hospital.name,
+        type: "Ambulance",
+        message: `${hospital.ambulance.available} ambulance available`,
+        level: "warning",
+      });
+    }
+  });
+
+  const criticalAlerts = alerts.filter(
+    (alert) => alert.level === "critical"
   );
 
-  // Show only first 2 hospitals unless View All is clicked
+  const warningAlerts = alerts.filter(
+    (alert) => alert.level === "warning"
+  );
+
+  /*
+   * SEARCH
+   */
+
+  const filteredHospitals =
+    hospitals.filter((hospital) => {
+      const searchableText = `
+        ${hospital.name}
+        ${hospital.location}
+        icu
+        oxygen
+        blood
+        ambulance
+        ${hospital.oxygen.status}
+        ${hospital.blood.status}
+        ${hospital.ambulance.status}
+        ${hospital.icu.status}
+        ${hospital.phone}
+      `.toLowerCase();
+
+      return searchableText.includes(
+        search.toLowerCase().trim()
+      );
+    });
+
+  /*
+   * SORT
+   */
+
+  const sortedHospitals = [
+    ...filteredHospitals,
+  ].sort((a, b) => {
+    if (!nearestFirst || !location) {
+      return 0;
+    }
+
+    const distanceA =
+      calculateDistance(
+        location.latitude,
+        location.longitude,
+        a.latitude,
+        a.longitude
+      );
+
+    const distanceB =
+      calculateDistance(
+        location.latitude,
+        location.longitude,
+        b.latitude,
+        b.longitude
+      );
+
+    return distanceA - distanceB;
+  });
+
   const visibleHospitals = showAll
-    ? filteredHospitals
-    : filteredHospitals.slice(0, 2);
+    ? sortedHospitals
+    : sortedHospitals.slice(0, 2);
+
+  /*
+   * TOTALS
+   */
+
+  const totalICU = hospitals.reduce(
+    (sum, hospital) =>
+      sum + hospital.icu.available,
+    0
+  );
+
+  const totalOxygen = hospitals.reduce(
+    (sum, hospital) =>
+      sum + hospital.oxygen.cylinders,
+    0
+  );
+
+  const totalBlood = hospitals.reduce(
+    (sum, hospital) =>
+      sum + hospital.blood.units,
+    0
+  );
+
+  const totalAmbulances =
+    hospitals.reduce(
+      (sum, hospital) =>
+        sum +
+        hospital.ambulance.available,
+      0
+    );
 
   return (
     <div className="app">
-      {/* ================= HEADER ================= */}
+
+      {/* HEADER */}
+
       <header className="header">
+
         <div>
-          <h1>🚨 Emergency Medical Directory</h1>
-          <p>Real-time emergency medical resource tracking</p>
+          <h1>
+            🚨 Emergency Medical Directory
+          </h1>
+
+          <p>
+            Real-time emergency medical
+            resource tracking
+          </p>
         </div>
 
         <div className="status">
           <span className="status-dot"></span>
           System Online
         </div>
+
       </header>
 
-      {/* ================= SEARCH ================= */}
+      {/* SEARCH */}
+
       <section className="search-section">
+
         <input
           type="text"
           placeholder="Search hospital, city or medical resource..."
@@ -101,44 +333,280 @@ function App() {
           }}
         />
 
-        <button onClick={() => setShowAll(true)}>Search</button>
+        <button
+          onClick={() =>
+            setShowAll(true)
+          }
+        >
+          Search
+        </button>
+
+        <button
+          className={
+            nearestFirst
+              ? "nearest-active"
+              : ""
+          }
+          onClick={() => {
+            setNearestFirst(
+              !nearestFirst
+            );
+            setShowAll(true);
+          }}
+        >
+          📍{" "}
+          {nearestFirst
+            ? "Nearest First ✓"
+            : "Nearest First"}
+        </button>
+
+        <button
+          className="location-button"
+          onClick={getUserLocation}
+        >
+          📍 Use My Location
+        </button>
+
       </section>
 
-      {/* ================= RESOURCE CARDS ================= */}
+      {/* LOCATION */}
+
+      <div className="location-status">
+
+        <span>
+          {locationStatus ===
+          "Location detected"
+            ? "🟢"
+            : "📍"}
+        </span>
+
+        <span>
+          {locationStatus}
+        </span>
+
+        {location && (
+          <span className="coordinates">
+            (
+            {location.latitude.toFixed(4)}
+            ,{" "}
+            {location.longitude.toFixed(4)}
+            )
+          </span>
+        )}
+
+      </div>
+
+      {/* EMERGENCY ALERTS */}
+
+      <section className="alert-section">
+
+        <div className="alert-header">
+
+          <div>
+            <h2>
+              🚨 Emergency Alerts
+            </h2>
+
+            <p>
+              Live medical resource
+              availability warnings
+            </p>
+          </div>
+
+          <div
+            className={
+              criticalAlerts.length > 0
+                ? "alert-count critical-count"
+                : "alert-count stable-count"
+            }
+          >
+            {criticalAlerts.length > 0
+              ? `${criticalAlerts.length} Critical`
+              : "System Stable"}
+          </div>
+
+        </div>
+
+        {criticalAlerts.length === 0 &&
+        warningAlerts.length === 0 ? (
+
+          <div className="stable-alert">
+            🟢 All monitored medical
+            resources are currently stable.
+          </div>
+
+        ) : (
+
+          <div className="alerts-list">
+
+            {criticalAlerts.map(
+              (alert, index) => (
+
+                <div
+                  className="alert-card critical-alert"
+                  key={`critical-${index}`}
+                >
+
+                  <div className="alert-icon">
+                    🚨
+                  </div>
+
+                  <div className="alert-content">
+
+                    <strong>
+                      CRITICAL —{" "}
+                      {alert.type}
+                    </strong>
+
+                    <h3>
+                      {alert.hospital}
+                    </h3>
+
+                    <p>
+                      {alert.message}
+                    </p>
+
+                  </div>
+
+                  <span className="critical-label">
+                    CRITICAL
+                  </span>
+
+                </div>
+              )
+            )}
+
+            {warningAlerts.map(
+              (alert, index) => (
+
+                <div
+                  className="alert-card warning-alert"
+                  key={`warning-${index}`}
+                >
+
+                  <div className="alert-icon">
+                    ⚠️
+                  </div>
+
+                  <div className="alert-content">
+
+                    <strong>
+                      WARNING —{" "}
+                      {alert.type}
+                    </strong>
+
+                    <h3>
+                      {alert.hospital}
+                    </h3>
+
+                    <p>
+                      {alert.message}
+                    </p>
+
+                  </div>
+
+                  <span className="warning-label">
+                    WARNING
+                  </span>
+
+                </div>
+              )
+            )}
+
+          </div>
+        )}
+
+      </section>
+
+      {/* DASHBOARD */}
+
       <main className="dashboard">
+
         <div className="card icu">
-          <div className="card-icon">🏥</div>
+
+          <div className="card-icon">
+            🏥
+          </div>
+
           <h2>ICU Beds</h2>
-          <p className="number">24</p>
-          <span>Available beds</span>
+
+          <p className="number">
+            {totalICU}
+          </p>
+
+          <span>
+            Available beds
+          </span>
+
         </div>
 
         <div className="card oxygen">
-          <div className="card-icon">🫁</div>
+
+          <div className="card-icon">
+            🫁
+          </div>
+
           <h2>Oxygen</h2>
-          <p className="number">68</p>
-          <span>Available cylinders</span>
+
+          <p className="number">
+            {totalOxygen}
+          </p>
+
+          <span>
+            Available cylinders
+          </span>
+
         </div>
 
         <div className="card blood">
-          <div className="card-icon">🩸</div>
+
+          <div className="card-icon">
+            🩸
+          </div>
+
           <h2>Blood Bank</h2>
-          <p className="number">142</p>
-          <span>Units available</span>
+
+          <p className="number">
+            {totalBlood}
+          </p>
+
+          <span>
+            Units available
+          </span>
+
         </div>
 
         <div className="card ambulance">
-          <div className="card-icon">🚑</div>
+
+          <div className="card-icon">
+            🚑
+          </div>
+
           <h2>Ambulances</h2>
-          <p className="number">12</p>
-          <span>Available now</span>
+
+          <p className="number">
+            {totalAmbulances}
+          </p>
+
+          <span>
+            Available now
+          </span>
+
         </div>
+
       </main>
 
-      {/* ================= HOSPITAL SECTION ================= */}
+      {/* HOSPITALS */}
+
       <section className="hospitals">
+
         <div className="section-title">
-          <h2>Nearby Hospitals</h2>
+
+          <h2>
+            {nearestFirst && location
+              ? "Hospitals Near You"
+              : "Nearby Hospitals"}
+          </h2>
 
           <button
             onClick={() => {
@@ -146,176 +614,414 @@ function App() {
               setSearch("");
             }}
           >
-            {showAll ? "Show Less" : "View All"}
+            {showAll
+              ? "Show Less"
+              : "View All"}
           </button>
+
         </div>
 
         <div className="hospital-list">
+
           {visibleHospitals.length > 0 ? (
-            visibleHospitals.map((hospital) => (
-              <div className="hospital" key={hospital.name}>
-                {/* Hospital basic information */}
-                <div>
-                  <h3>{hospital.name}</h3>
 
-                  <p>
-                    📍 {hospital.location} • {hospital.distance}
-                  </p>
-                </div>
+            visibleHospitals.map(
+              (hospital) => {
 
-                {/* Hospital resources */}
-                <div className="hospital-info">
-                  <span>🛏️ ICU: {hospital.icu}</span>
+                const actualDistance =
+                  location
+                    ? calculateDistance(
+                        location.latitude,
+                        location.longitude,
+                        hospital.latitude,
+                        hospital.longitude
+                      )
+                    : null;
 
-                  <span>🫁 Oxygen: {hospital.oxygen}</span>
-                </div>
+                return (
+                  <div
+                    className="hospital"
+                    key={hospital.id}
+                  >
 
-                {/* Details button */}
-                <button
-                  className="details"
-                  onClick={() => setSelectedHospital(hospital)}
-                >
-                  View Details
-                </button>
-              </div>
-            ))
+                    <div className="hospital-main">
+
+                      <h3>
+                        {hospital.name}
+                      </h3>
+
+                      <p>
+                        📍{" "}
+                        {hospital.location}
+                      </p>
+
+                      {actualDistance !==
+                      null ? (
+                        <p className="gps-distance">
+                          📏{" "}
+                          {actualDistance.toFixed(
+                            2
+                          )}{" "}
+                          km from you
+                        </p>
+                      ) : (
+                        <p>
+                          📏{" "}
+                          {hospital.distance}
+                        </p>
+                      )}
+
+                      {hospital.verified && (
+                        <span className="verified">
+                          ✓ Verified Facility
+                        </span>
+                      )}
+
+                    </div>
+
+                    <div className="hospital-resources">
+
+                      <div className="resource-row">
+
+                        <span>
+                          🛏️ ICU
+                        </span>
+
+                        <strong>
+                          {
+                            hospital.icu
+                              .available
+                          }
+                          /
+                          {
+                            hospital.icu.total
+                          }
+                        </strong>
+
+                        <StatusBadge
+                          status={
+                            hospital.icu
+                              .status
+                          }
+                        />
+
+                      </div>
+
+                      <div className="resource-row">
+
+                        <span>
+                          🫁 Oxygen
+                        </span>
+
+                        <strong>
+                          {
+                            hospital.oxygen
+                              .cylinders
+                          }
+                        </strong>
+
+                        <StatusBadge
+                          status={
+                            hospital.oxygen
+                              .status
+                          }
+                        />
+
+                      </div>
+
+                      <div className="resource-row">
+
+                        <span>
+                          🩸 Blood
+                        </span>
+
+                        <strong>
+                          {
+                            hospital.blood
+                              .units
+                          }
+                        </strong>
+
+                        <StatusBadge
+                          status={
+                            hospital.blood
+                              .status
+                          }
+                        />
+
+                      </div>
+
+                      <div className="resource-row">
+
+                        <span>
+                          🚑 Ambulance
+                        </span>
+
+                        <strong>
+                          {
+                            hospital
+                              .ambulance
+                              .available
+                          }
+                          /
+                          {
+                            hospital
+                              .ambulance
+                              .total
+                          }
+                        </strong>
+
+                        <StatusBadge
+                          status={
+                            hospital
+                              .ambulance
+                              .status
+                          }
+                        />
+
+                      </div>
+
+                    </div>
+
+                    <div className="hospital-footer">
+
+                      <span>
+                        🕐{" "}
+                        {
+                          hospital
+                            .lastUpdated
+                        }
+                      </span>
+
+                      <button
+                        className="details"
+                        onClick={() =>
+                          setSelectedHospital(
+                            hospital
+                          )
+                        }
+                      >
+                        View Details
+                      </button>
+
+                    </div>
+
+                  </div>
+                );
+              }
+            )
+
           ) : (
-            <div
-              style={{
-                textAlign: "center",
-                padding: "30px",
-                width: "100%",
-              }}
-            >
-              <h3>🔍 No hospitals found</h3>
-              <p>Try searching another hospital or resource.</p>
+
+            <div className="no-results">
+
+              <h3>
+                🔍 No hospitals found
+              </h3>
+
+              <p>
+                Try another hospital or
+                medical resource.
+              </p>
+
             </div>
+
           )}
+
         </div>
+
       </section>
 
-      {/* ================= HOSPITAL DETAILS MODAL ================= */}
+      {/* DETAILS MODAL */}
+
       {selectedHospital && (
+
         <div
-          onClick={() => setSelectedHospital(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0, 0, 0, 0.55)",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            zIndex: 9999,
-            padding: "20px",
-          }}
+          className="modal-overlay"
+          onClick={() =>
+            setSelectedHospital(null)
+          }
         >
+
           <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "white",
-              borderRadius: "18px",
-              padding: "30px",
-              width: "100%",
-              maxWidth: "500px",
-              boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
-              position: "relative",
-            }}
+            className="modal"
+            onClick={(e) =>
+              e.stopPropagation()
+            }
           >
-            {/* Close button */}
+
             <button
-              onClick={() => setSelectedHospital(null)}
-              style={{
-                position: "absolute",
-                right: "15px",
-                top: "15px",
-                border: "none",
-                background: "#f1f1f1",
-                borderRadius: "50%",
-                width: "35px",
-                height: "35px",
-                cursor: "pointer",
-                fontSize: "18px",
-              }}
+              className="modal-close"
+              onClick={() =>
+                setSelectedHospital(null)
+              }
             >
               ✕
             </button>
 
-            {/* Hospital name */}
-            <h2 style={{ marginBottom: "8px" }}>
-              🏥 {selectedHospital.name}
+            <h2>
+              🏥{" "}
+              {selectedHospital.name}
             </h2>
 
             <p>
-              📍 <strong>Location:</strong> {selectedHospital.location}
+              📍{" "}
+              {selectedHospital.location}
             </p>
 
-            <p>
-              📏 <strong>Distance:</strong> {selectedHospital.distance}
-            </p>
+            {location && (
+              <p className="gps-distance">
+                📏{" "}
+                {calculateDistance(
+                  location.latitude,
+                  location.longitude,
+                  selectedHospital.latitude,
+                  selectedHospital.longitude
+                ).toFixed(2)}
+                {" "}km from your location
+              </p>
+            )}
 
-            <hr style={{ margin: "20px 0" }} />
+            {selectedHospital.verified && (
+              <div className="verified-large">
+                ✅ Verified Medical Facility
+              </div>
+            )}
 
-            {/* Resources */}
-            <h3>Emergency Resources</h3>
+            <hr />
 
-            <div
-              style={{
-                display: "grid",
-                gap: "12px",
-                marginTop: "15px",
-              }}
-            >
-              <div>🛏️ ICU Beds: <strong>{selectedHospital.icu}</strong></div>
+            <h3>
+              Emergency Resources
+            </h3>
 
-              <div>
-                🫁 Oxygen: <strong>{selectedHospital.oxygen}</strong>
+            <div className="modal-resources">
+
+              <div className="modal-resource">
+                <span>🛏️ ICU Beds</span>
+
+                <strong>
+                  {
+                    selectedHospital.icu
+                      .available
+                  }
+                  /
+                  {
+                    selectedHospital.icu
+                      .total
+                  }
+                </strong>
+
+                <StatusBadge
+                  status={
+                    selectedHospital.icu
+                      .status
+                  }
+                />
               </div>
 
-              <div>
-                🩸 Blood Bank: <strong>{selectedHospital.blood}</strong>
+              <div className="modal-resource">
+                <span>🫁 Oxygen</span>
+
+                <strong>
+                  {
+                    selectedHospital
+                      .oxygen.cylinders
+                  }{" "}
+                  cylinders
+                </strong>
+
+                <StatusBadge
+                  status={
+                    selectedHospital
+                      .oxygen.status
+                  }
+                />
               </div>
 
-              <div>
-                🚑 Ambulance: <strong>{selectedHospital.ambulance}</strong>
+              <div className="modal-resource">
+                <span>🩸 Blood Bank</span>
+
+                <strong>
+                  {
+                    selectedHospital
+                      .blood.units
+                  }{" "}
+                  units
+                </strong>
+
+                <StatusBadge
+                  status={
+                    selectedHospital
+                      .blood.status
+                  }
+                />
               </div>
+
+              <div className="modal-resource">
+                <span>🚑 Ambulances</span>
+
+                <strong>
+                  {
+                    selectedHospital
+                      .ambulance
+                      .available
+                  }
+                  /
+                  {
+                    selectedHospital
+                      .ambulance.total
+                  }
+                </strong>
+
+                <StatusBadge
+                  status={
+                    selectedHospital
+                      .ambulance.status
+                  }
+                />
+              </div>
+
             </div>
 
-            {/* Emergency call */}
+            <p className="last-updated">
+              🕐 Last updated:{" "}
+              {
+                selectedHospital
+                  .lastUpdated
+              }
+            </p>
+
             <a
-              href={`tel:${selectedHospital.phone}`}
-              style={{
-                display: "block",
-                textAlign: "center",
-                marginTop: "25px",
-                padding: "13px",
-                background: "#dc2626",
-                color: "white",
-                textDecoration: "none",
-                borderRadius: "10px",
-                fontWeight: "bold",
-              }}
+              className="directions-button"
+              href={`https://www.google.com/maps/dir/?api=1&destination=${selectedHospital.latitude},${selectedHospital.longitude}`}
+              target="_blank"
+              rel="noopener noreferrer"
             >
-              📞 Call Emergency — {selectedHospital.phone}
+              🗺️ Get Directions
             </a>
 
-            {/* Close */}
+            <a
+              className="emergency-call"
+              href={`tel:${selectedHospital.phone}`}
+            >
+              📞 Emergency Call —{" "}
+              {selectedHospital.phone}
+            </a>
+
             <button
-              onClick={() => setSelectedHospital(null)}
-              style={{
-                width: "100%",
-                marginTop: "10px",
-                padding: "12px",
-                border: "1px solid #ddd",
-                background: "#f5f5f5",
-                borderRadius: "10px",
-                cursor: "pointer",
-              }}
+              className="close-button"
+              onClick={() =>
+                setSelectedHospital(null)
+              }
             >
               Close
             </button>
+
           </div>
+
         </div>
       )}
+
     </div>
   );
 }
